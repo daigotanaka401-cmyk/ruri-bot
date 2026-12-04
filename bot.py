@@ -45,4 +45,4 @@ async def on_message(message):
             reply = random.choice(NORMAL_REPLIES)
         await message.channel.send(reply)
 
-client.run(os.environ['DISCORD_TOKEN']
+client.run(os.environ['DISCORD_TOKEN'])
