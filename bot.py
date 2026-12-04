@@ -15,12 +15,12 @@ def home():
 
 
 def run_web():
-    port = int(os.environ.get("PORT", 8080))
+    port = int(os.environ.get("PORT", 10000))
     app.run(host="0.0.0.0", port=port)
 
 
 def keep_alive():
-    t = Thread(target=run_web)
+    t = Thread(target=run_web, daemon=True)
     t.start()
 
 
@@ -179,4 +179,4 @@ async def on_message(message):
 
 
 keep_alive()
-client.run(os.environ["DISCORD_TOKEN"].strip())
+client.run(os.environ["DISCORD_TOKEN"].strip(), reconnect=True)
