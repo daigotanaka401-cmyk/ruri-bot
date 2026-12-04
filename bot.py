@@ -25,8 +25,10 @@ intents.message_content = True
 client = discord.Client(intents=intents)
 
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "").strip()
-GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
+GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
+GROQ_MODELS_URL = "https://api.groq.com/openai/v1/models"
 
+ACTIVE_MODEL = None
 channel_logs = {}
 RANDOM_JOIN_CHANCE = 0.10
 
@@ -38,23 +40,55 @@ SYSTEM_PROMPT = """
 - これまでのサーバー内の会話履歴（誰が何を話していたか・ノリ）をしっかり踏まえて自然に返す。
 """
 
+def resolve_groq_model():
+    global ACTIVE_MODEL
+    if ACTIVE_MODEL:
+        return ACTIVE_MODEL
+
+    headers = {"Authorization": f"Bearer {GROQ_API_KEY}"}
+    res = requests.get(GROQ_MODELS_URL, headers=headers, timeout=15)
+    if res.status_code != 200:
+        raise RuntimeError(f"Models API {res.status_code}: {res.text[:120]}")
+
+    models = res.json().get("data", [])
+    model_ids = [m.get("id") for m in models if m.get("id")]
+    if not model_ids:
+        raise RuntimeError("No models available from Groq API")
+
+    # 優先したいキーワード順でチャット向けモデルを探す
+    preferred_keywords = ["llama-3.3", "llama-3.1", "llama3", "gemma2", "qwen", "deepseek", "mixtral"]
+    for kw in preferred_keywords:
+        for mid in model_ids:
+            if kw in mid and "guard" not in mid and "whisper" not in mid and "tts" not in mid:
+                ACTIVE_MODEL = mid
+                return ACTIVE_MODEL
+
+    for mid in model_ids:
+        if "guard" not in mid and "whisper" not in mid and "tts" not in mid:
+            ACTIVE_MODEL = mid
+            return ACTIVE_MODEL
+
+    ACTIVE_MODEL = model_ids[0]
+    return ACTIVE_MODEL
+
 def ask_groq(messages):
     if not GROQ_API_KEY:
         raise RuntimeError("GROQ_API_KEY is empty")
 
+    model_name = resolve_groq_model()
     headers = {
         "Authorization": f"Bearer {GROQ_API_KEY}",
         "Content-Type": "application/json",
     }
     payload = {
-        "model": "llama-3.1-8b-instant",
+        "model": model_name,
         "messages": messages,
         "max_tokens": 150,
         "temperature": 0.85,
     }
-    res = requests.post(GROQ_URL, headers=headers, json=payload, timeout=20)
+    res = requests.post(GROQ_CHAT_URL, headers=headers, json=payload, timeout=20)
     if res.status_code != 200:
-        raise RuntimeError(f"HTTP {res.status_code}: {res.text[:120]}")
+        raise RuntimeError(f"HTTP {res.status_code} ({model_name}): {res.text[:120]}")
     data = res.json()
     return data["choices"][0]["message"]["content"].strip()
 
@@ -62,6 +96,11 @@ def ask_groq(messages):
 async def on_ready():
     print(f"{client.user} としてログインしました！", flush=True)
     print(f"GROQ_API_KEY loaded: {bool(GROQ_API_KEY)} (len={len(GROQ_API_KEY)})", flush=True)
+    try:
+        m = resolve_groq_model()
+        print(f"Selected Groq model: {m}", flush=True)
+    except Exception as e:
+        print(f"Model resolve error: {repr(e)}", flush=True)
 
 @client.event
 async def on_message(message):
@@ -113,17 +152,4 @@ async def on_message(message):
         *list(channel_logs[channel_id])
     ]
 
-    async with message.channel.typing():
-        try:
-            reply = ask_groq(messages)
-        except Exception as e:
-            print(f"Groq Error: {repr(e)}", flush=True)
-            if not (is_called or is_mentioned or is_reply_to_bot):
-                return
-            reply = f"エラー出た：{e}"
-
-    channel_logs[channel_id].append({"role": "assistant", "content": reply})
-    await message.channel.send(reply)
-
-keep_alive()
-client.run(os.environ["DISCORD_TOKEN"].strip())
+    async with
