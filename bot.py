@@ -24,12 +24,10 @@ intents = discord.Intents.default()
 intents.message_content = True
 client = discord.Client(intents=intents)
 
-groq_client = Groq(api_key=os.environ['GROQ_API_KEY'])
+api_key = os.environ.get("GROQ_API_KEY", "").strip()
+groq_client = Groq(api_key=api_key)
 
-# チャンネルごとの直近の会話ログ（呼ばれていない発言もすべて学習・記憶）
 channel_logs = {}
-
-# ランダムで自発発言する確率（0.10 = 10% / 10メッセージに1回くらい）
 RANDOM_JOIN_CHANCE = 0.10
 
 SYSTEM_PROMPT = """
@@ -42,11 +40,11 @@ SYSTEM_PROMPT = """
 
 @client.event
 async def on_ready():
-    print(f'{client.user} としてログインしました！')
+    print(f"{client.user} としてログインしました！", flush=True)
+    print(f"GROQ_API_KEY loaded: {bool(api_key)} (len={len(api_key)})", flush=True)
 
 @client.event
 async def on_message(message):
-    # BOT自身や他のBOTの発言は無視
     if message.author.bot:
         return
 
@@ -54,23 +52,20 @@ async def on_message(message):
     if channel_id not in channel_logs:
         channel_logs[channel_id] = deque(maxlen=15)
 
-    # メンション文字列を掃除して、誰の発言かを履歴に保存（呼ばれていなくても常に学習）
-    clean_text = message.content.replace(f'<@{client.user.id}>', '').replace(f'<@!{client.user.id}>', '').strip()
+    clean_text = message.content.replace(f"<@{client.user.id}>", "").replace(f"<@!{client.user.id}>", "").strip()
     if not clean_text:
         return
 
     entry = f"{message.author.display_name}: {clean_text}"
     channel_logs[channel_id].append({"role": "user", "content": entry})
 
-    # 1. 「こんにちは」系の挨拶には確定で「るりにちは！」と返す
-    if any(word in clean_text for word in ['こんにちは', 'こんちゃ', 'こにゃちは']):
-        reply = 'るりにちは！'
+    if any(word in clean_text for word in ["こんにちは", "こんちゃ", "こにゃちは"]):
+        reply = "るりにちは！"
         channel_logs[channel_id].append({"role": "assistant", "content": reply})
         await message.channel.send(reply)
         return
 
-    # 2. 反応するかどうか判定（名前呼び・メンション・リプライ・またはランダム自発）
-    is_called = 'るり' in clean_text
+    is_called = "るり" in clean_text
     is_mentioned = client.user in message.mentions
     is_reply_to_bot = (
         message.reference is not None
@@ -82,14 +77,12 @@ async def on_message(message):
     if not (is_called or is_mentioned or is_reply_to_bot or is_random_join):
         return
 
-    # 30%の確率でちょっとキレ気味モード
     mood = (
         "今はちょっと機嫌が悪くてプンプンキレ気味に返事をして。"
         if random.random() < 0.3
         else "今は普段通りの気まぐれなタメ口で返事をして。"
     )
 
-    # 呼ばれた時とランダム割り込み時でAIへの指示を変える
     if is_called or is_mentioned or is_reply_to_bot:
         situation = f"直前の「{message.author.display_name}」の呼びかけに対して、会話の流れを踏まえて返事をして。"
     else:
@@ -110,14 +103,13 @@ async def on_message(message):
             )
             reply = response.choices[0].message.content.strip()
         except Exception as e:
-            print(f"Groq Error: {e}")
-            # ランダム自発のときにAPIエラーが出たら黙っておく
+            print(f"Groq Error: {repr(e)}", flush=True)
             if not (is_called or is_mentioned or is_reply_to_bot):
                 return
-            reply = "ちょっと今頭回んないんだけど！もう一回言って！"
+            reply = f"エラー出た：{type(e).__name__}"
 
     channel_logs[channel_id].append({"role": "assistant", "content": reply})
     await message.channel.send(reply)
 
 keep_alive()
-client.run(os.environ['DISCORD_TOKEN'])
+client.run(os.environ["DISCORD_TOKEN"].strip())
