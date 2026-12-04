@@ -4,7 +4,7 @@ from collections import deque
 from threading import Thread
 import discord
 from flask import Flask
-from groq import Groq
+import requests
 
 app = Flask('')
 
@@ -24,8 +24,8 @@ intents = discord.Intents.default()
 intents.message_content = True
 client = discord.Client(intents=intents)
 
-api_key = os.environ.get("GROQ_API_KEY", "").strip()
-groq_client = Groq(api_key=api_key)
+GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "").strip()
+GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 
 channel_logs = {}
 RANDOM_JOIN_CHANCE = 0.10
@@ -38,10 +38,30 @@ SYSTEM_PROMPT = """
 - これまでのサーバー内の会話履歴（誰が何を話していたか・ノリ）をしっかり踏まえて自然に返す。
 """
 
+def ask_groq(messages):
+    if not GROQ_API_KEY:
+        raise RuntimeError("GROQ_API_KEY is empty")
+
+    headers = {
+        "Authorization": f"Bearer {GROQ_API_KEY}",
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "model": "llama-3.1-8b-instant",
+        "messages": messages,
+        "max_tokens": 150,
+        "temperature": 0.85,
+    }
+    res = requests.post(GROQ_URL, headers=headers, json=payload, timeout=20)
+    if res.status_code != 200:
+        raise RuntimeError(f"HTTP {res.status_code}: {res.text[:120]}")
+    data = res.json()
+    return data["choices"][0]["message"]["content"].strip()
+
 @client.event
 async def on_ready():
     print(f"{client.user} としてログインしました！", flush=True)
-    print(f"GROQ_API_KEY loaded: {bool(api_key)} (len={len(api_key)})", flush=True)
+    print(f"GROQ_API_KEY loaded: {bool(GROQ_API_KEY)} (len={len(GROQ_API_KEY)})", flush=True)
 
 @client.event
 async def on_message(message):
@@ -95,18 +115,12 @@ async def on_message(message):
 
     async with message.channel.typing():
         try:
-            response = groq_client.chat.completions.create(
-                model="llama-3.1-8b-instant",
-                messages=messages,
-                max_tokens=150,
-                temperature=0.85,
-            )
-            reply = response.choices[0].message.content.strip()
+            reply = ask_groq(messages)
         except Exception as e:
             print(f"Groq Error: {repr(e)}", flush=True)
             if not (is_called or is_mentioned or is_reply_to_bot):
                 return
-            reply = f"エラー出た：{type(e).__name__}"
+            reply = f"エラー出た：{e}"
 
     channel_logs[channel_id].append({"role": "assistant", "content": reply})
     await message.channel.send(reply)
