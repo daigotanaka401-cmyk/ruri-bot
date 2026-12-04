@@ -6,19 +6,23 @@ import discord
 from flask import Flask
 import requests
 
-app = Flask('')
+app = Flask("")
 
-@app.route('/')
+
+@app.route("/")
 def home():
     return "Ruri is alive!"
 
+
 def run_web():
     port = int(os.environ.get("PORT", 8080))
-    app.run(host='0.0.0.0', port=port)
+    app.run(host="0.0.0.0", port=port)
+
 
 def keep_alive():
     t = Thread(target=run_web)
     t.start()
+
 
 intents = discord.Intents.default()
 intents.message_content = True
@@ -40,6 +44,7 @@ SYSTEM_PROMPT = """
 - これまでのサーバー内の会話履歴（誰が何を話していたか・ノリ）をしっかり踏まえて自然に返す。
 """
 
+
 def resolve_groq_model():
     global ACTIVE_MODEL
     if ACTIVE_MODEL:
@@ -55,21 +60,23 @@ def resolve_groq_model():
     if not model_ids:
         raise RuntimeError("No models available from Groq API")
 
-    # 優先したいキーワード順でチャット向けモデルを探す
-    preferred_keywords = ["llama-3.3", "llama-3.1", "llama3", "gemma2", "qwen", "deepseek", "mixtral"]
+    preferred_keywords = ["llama", "gemma", "qwen", "deepseek", "mixtral"]
     for kw in preferred_keywords:
         for mid in model_ids:
-            if kw in mid and "guard" not in mid and "whisper" not in mid and "tts" not in mid:
+            low = mid.lower()
+            if kw in low and "guard" not in low and "whisper" not in low and "tts" not in low:
                 ACTIVE_MODEL = mid
                 return ACTIVE_MODEL
 
     for mid in model_ids:
-        if "guard" not in mid and "whisper" not in mid and "tts" not in mid:
+        low = mid.lower()
+        if "guard" not in low and "whisper" not in low and "tts" not in low:
             ACTIVE_MODEL = mid
             return ACTIVE_MODEL
 
     ACTIVE_MODEL = model_ids[0]
     return ACTIVE_MODEL
+
 
 def ask_groq(messages):
     if not GROQ_API_KEY:
@@ -92,6 +99,7 @@ def ask_groq(messages):
     data = res.json()
     return data["choices"][0]["message"]["content"].strip()
 
+
 @client.event
 async def on_ready():
     print(f"{client.user} としてログインしました！", flush=True)
@@ -102,6 +110,7 @@ async def on_ready():
     except Exception as e:
         print(f"Model resolve error: {repr(e)}", flush=True)
 
+
 @client.event
 async def on_message(message):
     if message.author.bot:
@@ -111,7 +120,11 @@ async def on_message(message):
     if channel_id not in channel_logs:
         channel_logs[channel_id] = deque(maxlen=15)
 
-    clean_text = message.content.replace(f"<@{client.user.id}>", "").replace(f"<@!{client.user.id}>", "").strip()
+    clean_text = (
+        message.content.replace(f"<@{client.user.id}>", "")
+        .replace(f"<@!{client.user.id}>", "")
+        .strip()
+    )
     if not clean_text:
         return
 
@@ -149,7 +162,21 @@ async def on_message(message):
 
     messages = [
         {"role": "system", "content": f"{SYSTEM_PROMPT}\n{mood}\n{situation}"},
-        *list(channel_logs[channel_id])
+        *list(channel_logs[channel_id]),
     ]
 
-    async with
+    async with message.channel.typing():
+        try:
+            reply = ask_groq(messages)
+        except Exception as e:
+            print(f"Groq Error: {repr(e)}", flush=True)
+            if not (is_called or is_mentioned or is_reply_to_bot):
+                return
+            reply = f"エラー出た：{e}"
+
+    channel_logs[channel_id].append({"role": "assistant", "content": reply})
+    await message.channel.send(reply)
+
+
+keep_alive()
+client.run(os.environ["DISCORD_TOKEN"].strip())
